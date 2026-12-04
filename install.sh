@@ -224,7 +224,8 @@ install_fedora_packages() {
     git curl unzip fzf jq xmlstarlet ImageMagick fastfetch btop cava python3 \
     kvantum kde-connect python3-websockets qt6-qtwebsockets-devel \
     fira-code-fonts google-noto-emoji-fonts adw-gtk3-theme fontconfig \
-    gcc-c++ cmake extra-cmake-modules libplasma-devel
+    gcc-c++ cmake extra-cmake-modules libplasma-devel \
+    kf6-kcoreaddons-devel kf6-kconfig-devel
 
   install_kurve_cava_plugin
   install_nerd_fonts
