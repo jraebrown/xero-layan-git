@@ -244,20 +244,38 @@ install_fedora_packages() {
 # Debian 13 package setup
 #############################################
 
-# adw-gtk3 is not in Debian's repos, so build it from source (needs meson, sassc, ninja).
-install_adw_gtk3_from_source() {
+# adw-gtk3 is not in Debian's repos. Install the prebuilt release, since
+# building from source now needs dart-sass, which Debian doesn't package.
+install_adw_gtk3() {
   header "Installing adw-gtk3 Theme"
-  if [ -d "$HOME/.local/share/themes/adw-gtk3" ] || [ -d /usr/share/themes/adw-gtk3 ]; then
+  local theme_dir="$HOME/.local/share/themes"
+  if [ -d "$theme_dir/adw-gtk3" ] || [ -d /usr/share/themes/adw-gtk3 ]; then
     echo "adw-gtk3 already present."
     return
   fi
+  local version="v6.5"
+  local sha256="a81780fadfc432be0fc3d89c4ebb41aa28e4f032d42c36f9789c57dd10cfa41c"
   local work_dir
   work_dir=$(mktemp -d)
-  if git clone --depth=1 https://github.com/lassekongo83/adw-gtk3.git "$work_dir/adw-gtk3"; then
-    ( cd "$work_dir/adw-gtk3" && meson setup build --prefix="$HOME/.local" && ninja -C build install ) \
-      || echo "Warning: adw-gtk3 build failed, skipping."
+  local archive="$work_dir/adw-gtk3.tar.xz"
+  if ! curl -fL "https://github.com/lassekongo83/adw-gtk3/releases/download/${version}/adw-gtk3${version}.tar.xz" \
+      -o "$archive"; then
+    echo "Warning: failed to download adw-gtk3, skipping."
+    rm -rf "$work_dir"
+    return
+  fi
+  if ! echo "${sha256}  ${archive}" | sha256sum -c --quiet -; then
+    echo "Warning: adw-gtk3 checksum mismatch, skipping."
+    rm -rf "$work_dir"
+    return
+  fi
+  mkdir -p "$work_dir/extract" "$theme_dir"
+  if tar -xJf "$archive" -C "$work_dir/extract"; then
+    find "$work_dir/extract" -mindepth 1 -maxdepth 2 -type d -name 'adw-gtk3*' \
+      -exec cp -rf {} "$theme_dir/" \;
+    [ -d "$theme_dir/adw-gtk3" ] || echo "Warning: adw-gtk3 not found in archive."
   else
-    echo "Warning: failed to clone adw-gtk3, skipping."
+    echo "Warning: failed to extract adw-gtk3, skipping."
   fi
   rm -rf "$work_dir"
 }
@@ -266,12 +284,12 @@ install_debian_packages() {
   header "Installing Debian 13 Packages"
   sudo apt-get update
   sudo apt-get install -y \
-    git curl unzip fzf jq xmlstarlet imagemagick fastfetch btop cava python3 \
+    git curl unzip xz-utils fzf jq xmlstarlet imagemagick fastfetch btop cava python3 \
     python3-websockets qt-style-kvantum qt-style-kvantum-themes kdeconnect \
     qt6-websockets-dev fonts-firacode fonts-noto-color-emoji fontconfig \
-    cmake extra-cmake-modules g++ libplasma-dev meson sassc ninja-build
+    cmake extra-cmake-modules g++ libplasma-dev
 
-  install_adw_gtk3_from_source
+  install_adw_gtk3
   install_kurve_cava_plugin
   install_nerd_fonts
   install_oh_my_posh
@@ -457,8 +475,10 @@ else
 fi
 
 header "Installing Layan KDE Theme"
-if git clone https://github.com/vinceliuice/Layan-kde.git; then
-  cd Layan-kde && sh install.sh && cd .. && rm -rf Layan-kde
+rm -rf Layan-kde
+if git clone --depth=1 https://github.com/vinceliuice/Layan-kde.git; then
+  ( cd Layan-kde && bash install.sh ) || echo "Warning: Layan-kde install failed."
+  rm -rf Layan-kde
 else
   echo "Failed to install Layan-kde"
 fi
