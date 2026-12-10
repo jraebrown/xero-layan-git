@@ -1,6 +1,10 @@
 #!/bin/bash
 
-set -eu
+set -euo pipefail
+
+# Ensure script runs from its own directory
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$SCRIPT_DIR"
 
 # Color variables
 BOLD="\e[1m"
@@ -12,7 +16,6 @@ MAGENTA="\e[35m"
 CYAN="\e[36m"
 RESET="\e[0m"
 
-# Centered header box
 center_box() {
   local msg1="$1"
   local msg2="$2"
@@ -24,36 +27,42 @@ center_box() {
   echo -e "#############################################${RESET}\n"
 }
 
-# Centered section title
 header() {
   local title="$1"
   local len=${#title}
-  local border=$(printf '=%.0s' $(seq 1 $(( (45 - len) / 2 ))))
+  local pad=$(( (45 - len) / 2 ))
+  [ "$pad" -lt 2 ] && pad=2
+  local border
+  border=$(printf '=%.0s' $(seq 1 "$pad"))
   echo -e "\n${CYAN}${BOLD}${border} $title ${border}${RESET}\n"
 }
 
-# Detect distribution / package manager
 detect_distro() {
-  if command -v pacman >/dev/null 2>&1; then
-    DISTRO="arch"
-  elif command -v dnf >/dev/null 2>&1 && \
-       { grep -q '^ID=fedora$' /etc/os-release || grep -q '^ID_LIKE=.*fedora' /etc/os-release; }; then
-    DISTRO="fedora"
-  elif grep -q '^ID=debian$' /etc/os-release && \
-       grep -Eq '^VERSION_ID="?13"?$' /etc/os-release; then
-    DISTRO="debian"
+  if [ -r /etc/os-release ]; then
+    # shellcheck disable=SC1091
+    . /etc/os-release
   else
-    echo -e "${RED}Unsupported distro: need Arch, Fedora, or Debian 13 KDE.${RESET}"
+    echo -e "${RED}Cannot read /etc/os-release.${RESET}"
     exit 1
   fi
-  echo "Detected package manager for: $DISTRO"
+
+  if command -v pacman >/dev/null 2>&1; then
+    DISTRO="arch"
+  elif command -v dnf >/dev/null 2>&1 && [[ "${ID:-}" == "fedora" || "${ID_LIKE:-}" == *"fedora"* ]]; then
+    DISTRO="fedora"
+  elif [[ "${ID:-}" == "debian" && "${VERSION_ID:-}" == "13" ]]; then
+    DISTRO="debian"
+  else
+    echo -e "${RED}Unsupported distro (${PRETTY_NAME:-unknown}): need Arch, Fedora, or Debian 13 (trixie) KDE.${RESET}"
+    exit 1
+  fi
+  echo "Detected distribution: $DISTRO (${PRETTY_NAME:-$DISTRO})"
 }
 
-# Confirm execution
 clear
 center_box "Be Careful" "This will override your Rice!!" "Proceed at your own risk!"
 
-read -p "Are you sure you want to continue? (y/n): " confirm
+read -r -p "Are you sure you want to continue? (y/n): " confirm
 if [[ ! $confirm =~ ^[Yy]$ ]]; then
   echo "Operation cancelled."
   exit 1
@@ -62,7 +71,7 @@ fi
 detect_distro
 
 if ! command -v sudo >/dev/null 2>&1; then
-  echo -e "${RED}sudo is required. On Debian, run 'su -c \"apt install sudo\"' and add your user to the sudo group first.${RESET}"
+  echo -e "${RED}sudo is required. On Debian, run 'su -c \"apt install sudo && usermod -aG sudo $USER\"' and re-login first.${RESET}"
   exit 1
 fi
 
@@ -70,7 +79,6 @@ fi
 # Arch Linux package setup
 #############################################
 
-# Function to add XeroLinux repo
 add_xerolinux_repo() {
   if grep -Pq '^\[xerolinux\]' /etc/pacman.conf; then
     echo "XeroLinux repo already present."
@@ -80,7 +88,6 @@ add_xerolinux_repo() {
   fi
 }
 
-# Function to add the Chaotic-AUR repository
 add_chaotic_aur() {
   if ! grep -q "\[chaotic-aur\]" /etc/pacman.conf; then
     header "Adding The Chaotic-AUR Repository"
@@ -95,7 +102,6 @@ add_chaotic_aur() {
   fi
 }
 
-# Detect or install AUR helper
 setup_aur_helper() {
   if command -v paru >/dev/null 2>&1; then
     AUR_HELPER="paru"
@@ -126,7 +132,6 @@ install_arch_packages() {
   add_chaotic_aur
 
   header "Installing Native Packages"
-  # kwin-zones = KDE-automotive ext-zones plugin, from the XeroLinux repo added above.
   sudo pacman -Sy --noconfirm --needed \
     cava kwin-zones btop imagemagick kvantum unzip jq xmlstarlet fastfetch \
     ttf-hack-nerd ttf-fira-code kdeconnect ttf-terminus-nerd python-websockets \
@@ -135,13 +140,12 @@ install_arch_packages() {
   setup_aur_helper
 
   header "Installing AUR Packages"
-  # Tela-circle is installed from source (shared step below).
   $AUR_HELPER -S --noconfirm --needed \
     ttf-meslo-nerd-font-powerlevel10k oh-my-posh-bin pacseek
 }
 
 #############################################
-# Fedora package setup
+# Shared source/binary helpers (Fedora & Debian)
 #############################################
 
 install_nerd_fonts() {
@@ -169,6 +173,42 @@ install_nerd_fonts() {
   fc-cache -f >/dev/null 2>&1 || true
 }
 
+install_kurve_cava_plugin() {
+  header "Building Kurve CAVA Visualizer Plugin"
+  local work_dir
+  work_dir=$(mktemp -d)
+  if git clone --depth=1 --branch v3.5.1 https://github.com/luisbocanegra/kurve.git "$work_dir/kurve" \
+     || git clone --depth=1 https://github.com/luisbocanegra/kurve.git "$work_dir/kurve"; then
+    ( cd "$work_dir/kurve" && bash ./install.sh ) \
+      || echo "Warning: Kurve plugin build failed; widget will use QtWebSockets fallback."
+  else
+    echo "Warning: failed to clone Kurve; widget will use QtWebSockets fallback."
+  fi
+  rm -rf "$work_dir"
+}
+
+install_oh_my_posh() {
+  if command -v oh-my-posh >/dev/null 2>&1; then
+    echo "oh-my-posh already present."
+    return
+  fi
+  header "Installing Oh-My-Posh"
+  local installer
+  installer=$(mktemp)
+  if ! curl -fsSL https://ohmyposh.dev/install.sh -o "$installer"; then
+    rm -f "$installer"
+    echo "Warning: Failed to download Oh-My-Posh installer."
+    return 0
+  fi
+  sudo mkdir -p /usr/local/bin
+  sudo bash "$installer" -d /usr/local/bin || echo "Warning: Oh-My-Posh install failed."
+  rm -f "$installer"
+}
+
+#############################################
+# Fedora package setup
+#############################################
+
 install_dnfseek() {
   header "Installing dnfseek (pacseek replacement)"
   if command -v dnfseek >/dev/null 2>&1; then
@@ -185,49 +225,8 @@ install_dnfseek() {
   rm -rf "$work_dir"
 }
 
-install_kurve_cava_plugin() {
-  header "Building Kurve CAVA Visualizer Plugin"
-  local work_dir
-  work_dir=$(mktemp -d)
-  if git clone --depth=1 --branch v3.5.1 https://github.com/luisbocanegra/kurve.git "$work_dir/kurve"; then
-    ( cd "$work_dir/kurve" && ./install.sh ) \
-      || echo "Warning: Kurve plugin build failed; the widget will use its QtWebSockets fallback."
-  else
-    rm -rf "$work_dir/kurve"
-    if git clone --depth=1 https://github.com/luisbocanegra/kurve.git "$work_dir/kurve"; then
-      ( cd "$work_dir/kurve" && ./install.sh ) \
-        || echo "Warning: Kurve plugin build failed; the widget will use its QtWebSockets fallback."
-    else
-      echo "Warning: failed to clone Kurve; the widget will use its QtWebSockets fallback."
-    fi
-  fi
-  rm -rf "$work_dir"
-}
-
-install_oh_my_posh() {
-  if command -v oh-my-posh >/dev/null 2>&1; then
-    echo "oh-my-posh already present."
-    return
-  fi
-  header "Installing Oh-My-Posh"
-  local installer
-  installer=$(mktemp)
-  if ! curl -fsSL https://ohmyposh.dev/install.sh -o "$installer"; then
-    rm -f "$installer"
-    echo "Failed to download the Oh-My-Posh installer."
-    return 1
-  fi
-  if sudo bash "$installer" -d /usr/local/bin; then
-    rm -f "$installer"
-  else
-    rm -f "$installer"
-    return 1
-  fi
-}
-
 install_fedora_packages() {
   header "Installing Fedora Packages"
-  # RPM Fusion should be enabled for Fedora systems that need multimedia codecs.
   sudo dnf install -y \
     git curl unzip fzf jq xmlstarlet ImageMagick fastfetch btop cava python3 \
     kvantum kde-connect python3-websockets qt6-qtwebsockets-devel \
@@ -241,11 +240,9 @@ install_fedora_packages() {
 }
 
 #############################################
-# Debian 13 package setup
+# Debian 13 (trixie) package setup
 #############################################
 
-# adw-gtk3 is not in Debian's repos. Install the prebuilt release, since
-# building from source now needs dart-sass, which Debian doesn't package.
 install_adw_gtk3() {
   header "Installing adw-gtk3 Theme"
   local theme_dir="$HOME/.local/share/themes"
@@ -281,13 +278,18 @@ install_adw_gtk3() {
 }
 
 install_debian_packages() {
-  header "Installing Debian 13 Packages"
+  header "Installing Debian 13 (trixie) Packages"
   sudo apt-get update
   sudo apt-get install -y \
-    git curl unzip xz-utils fzf jq xmlstarlet imagemagick fastfetch btop cava python3 \
-    python3-websockets qt-style-kvantum qt-style-kvantum-themes kdeconnect \
-    qt6-websockets-dev fonts-firacode fonts-noto-color-emoji fontconfig \
-    cmake extra-cmake-modules g++ libplasma-dev
+    git curl unzip xz-utils fzf jq xmlstarlet imagemagick fastfetch btop cava \
+    python3 python3-websockets python3-dbus python3-gi gir1.2-glib-2.0 \
+    qt-style-kvantum qt-style-kvantum-themes kdeconnect \
+    fonts-firacode fonts-noto-color-emoji fontconfig \
+    cmake extra-cmake-modules g++ \
+    qt6-base-dev qt6-declarative-dev qt6-websockets-dev \
+    qml6-module-qtwebsockets qml6-module-qt5compat-graphicaleffects \
+    libplasma-dev libkf6config-dev libkf6coreaddons-dev libkf6i18n-dev libkf6package-dev \
+    sddm-theme-breeze libnotify-bin
 
   install_adw_gtk3
   install_kurve_cava_plugin
@@ -296,11 +298,9 @@ install_debian_packages() {
 }
 
 #############################################
-# Shared steps
+# Shared theme & wallpaper steps
 #############################################
 
-# Tela-circle purple icon theme installed from source
-# (https://github.com/vinceliuice/Tela-circle-icon-theme).
 install_tela_icons() {
   header "Installing Tela-circle Icon Theme"
   if [ -d "$HOME/.local/share/icons/Tela-circle-purple-dark" ] \
@@ -308,35 +308,100 @@ install_tela_icons() {
     echo "Tela-circle already present."
     return
   fi
-  rm -rf /tmp/Tela-circle
-  if git clone --depth=1 https://github.com/vinceliuice/Tela-circle-icon-theme.git /tmp/Tela-circle; then
-    ( cd /tmp/Tela-circle && ./install.sh -c purple ) || echo "Warning: Tela-circle install failed."
-    rm -rf /tmp/Tela-circle
+  local work_dir
+  work_dir=$(mktemp -d)
+  if git clone --depth=1 https://github.com/vinceliuice/Tela-circle-icon-theme.git "$work_dir/Tela-circle"; then
+    ( cd "$work_dir/Tela-circle" && bash ./install.sh -c purple ) || echo "Warning: Tela-circle install failed."
   else
     echo "Warning: failed to clone Tela-circle, skipping."
   fi
+  rm -rf "$work_dir"
 }
 
-# XeroLinux KDE wallpaper set (kde-wallpapers pkg from the XeroLinux Arch repo).
-# Installed from source: the repo mirrors the system tree under usr/, matching
-# the PKGBUILD which copies the repo root to / (minus docs).
 install_xero_wallpapers() {
   header "Installing XeroLinux KDE Wallpapers"
-  rm -rf /tmp/kde-wallpapers
-  if git clone --depth=1 https://github.com/xerolinux/kde-wallpapers.git /tmp/kde-wallpapers; then
-    sudo cp -rf /tmp/kde-wallpapers/usr/. /usr/
-    rm -rf /tmp/kde-wallpapers
+  local work_dir
+  work_dir=$(mktemp -d)
+  if git clone --depth=1 https://github.com/xerolinux/kde-wallpapers.git "$work_dir/kde-wallpapers"; then
+    sudo cp -rf "$work_dir/kde-wallpapers/usr/." /usr/
   else
     echo "Warning: failed to clone kde-wallpapers, skipping."
   fi
+  rm -rf "$work_dir"
 }
 
-# Remove Arch-only applets and package-manager config on Fedora.
+#############################################
+# Distro-specific config adaptation
+#############################################
+
 strip_arch_plasmoids() {
   local home="$1"
   rm -rf "$home/.local/share/plasma/plasmoids/com.github.exequtic.apdatifier" \
          "$home/.config/apdatifier" \
-         "$home/.config/pacseek"
+         "$home/.config/pacseek" \
+         "$home/.local/share/baloo/index-lock"
+}
+
+clean_plasma_applets_and_kwin() {
+  local home="$1"
+  local icon_replacement="$2"
+  local applet_config="$home/.config/plasma-org.kde.plasma.desktop-appletsrc"
+  local lnf_layout="$home/.local/share/plasma/look-and-feel/XeroLayan/contents/layouts/org.kde.plasma.desktop-layout.js"
+  local kwin_config="$home/.config/kwinrc"
+  local fallback_wall="/usr/share/wallpapers/Xero-Plasma21.jpg"
+  [ -f "$fallback_wall" ] || fallback_wall="/usr/share/wallpapers/Next/contents/images/1920x1080.png"
+
+  if [ -f "$applet_config" ]; then
+    python3 - "$applet_config" "$home" "$icon_replacement" "$fallback_wall" <<'PY'
+import re, sys
+
+path, home, icon_name, wall = sys.argv[1:5]
+with open(path, "r", encoding="utf-8") as f:
+    text = f.read()
+
+# 1. Replace hardcoded /home/techxero paths with target user's $HOME
+text = text.replace("/home/techxero", home)
+
+# 2. Replace Arch logo with distro/KDE start icon
+text = text.replace("distributor-logo-archlinux", icon_name)
+
+# 3. Point missing techxero wallpapers to installed system wallpaper
+text = re.sub(
+    r"^Image=file://.*/Pictures/wallpapers/.*$",
+    f"Image=file://{wall}",
+    text,
+    flags=re.M,
+)
+
+# 4. Strip apdatifier from system tray lists
+text = re.sub(r",?com\.github\.exequtic\.apdatifier", "", text)
+
+# 5. Remove dead XeroLinux Toolkit icon applet & widget reference
+text = re.sub(
+    r'\{"id":233,"name":"org\.kde\.plasma\.icon","title":"XeroLinux Toolkit"[^}]*\},?',
+    "",
+    text,
+)
+text = text.replace("url=file:///usr/share/applications/xero-toolkit.desktop\n", "")
+
+with open(path, "w", encoding="utf-8") as f:
+    f.write(text)
+PY
+  fi
+
+  if [ -f "$lnf_layout" ]; then
+    sed -i \
+      -e "s#/home/techxero#$home#g" \
+      -e "s#distributor-logo-archlinux#$icon_replacement#g" \
+      "$lnf_layout"
+  fi
+
+  if [ -f "$kwin_config" ]; then
+    sed -i \
+      -e 's/^kwin4_effect_maximize_xrenderEnabled=true$/kwin4_effect_maximize_xrenderEnabled=false/' \
+      -e '/^Meta=org\.kde\.lattedock/d' \
+      "$kwin_config"
+  fi
 }
 
 adapt_fastfetch_for_fedora() {
@@ -349,15 +414,13 @@ adapt_fastfetch_for_fedora() {
     -e 's#"top": 8,#"top": 6,#' \
     "$config"
   python3 - "$config" <<'PY'
-import re
-import sys
-
+import re, sys
 path = sys.argv[1]
 with open(path, encoding="utf-8") as file:
     config = file.read()
 pattern = re.compile(r'"type": "kernel",(\s*\n\s*"key": "[^"]*",\s*\n\s*"keyColor": "yellow")')
 replacement = (
-    '"type": "command",\\1,\\n'
+    '"type": "command",\\1,\n'
     '            "text": "echo Linux $(uname -r | sed \'s/\\\\.fc[0-9]*\\\\..*//\')"'
 )
 config = pattern.sub(replacement, config, count=1)
@@ -378,9 +441,7 @@ adapt_configs_for_debian() {
       -e 's#"top": 8,#"top": 6,#' \
       "$fastfetch_config"
   fi
-  local applet_config="$home/.config/plasma-org.kde.plasma.desktop-appletsrc"
-  [ ! -f "$applet_config" ] || \
-    sed -i 's/distributor-logo-archlinux/start-here-kde/g' "$applet_config"
+  clean_plasma_applets_and_kwin "$home" "start-here-kde"
   local konsole_profile="$home/.local/share/konsole/XeroLinux.profile"
   [ ! -f "$konsole_profile" ] || \
     sed -i 's/^TerminalColumns=105$/TerminalColumns=120/' "$konsole_profile"
@@ -390,9 +451,7 @@ adapt_configs_for_fedora() {
   local home="$1"
   strip_arch_plasmoids "$home"
   adapt_fastfetch_for_fedora "$home"
-  local applet_config="$home/.config/plasma-org.kde.plasma.desktop-appletsrc"
-  [ ! -f "$applet_config" ] || \
-    sed -i 's/^customButtonImage=distributor-logo-archlinux/customButtonImage=goa-account-fedora/' "$applet_config"
+  clean_plasma_applets_and_kwin "$home" "goa-account-fedora"
   local konsole_profile="$home/.local/share/konsole/XeroLinux.profile"
   [ ! -f "$konsole_profile" ] || \
     sed -i 's/^TerminalColumns=105$/TerminalColumns=120/' "$konsole_profile"
@@ -415,25 +474,32 @@ install_xero_wallpapers
 header "Backing Up & Applying Rice"
 backup_dir="$HOME/.config-backup-$(date +%Y.%m.%d-%H.%M.%S)"
 echo "Backing up current config to $backup_dir"
-cp -Rf ~/.config "$backup_dir"
-cp -Rf Configs/Home/. ~
+[ -d "$HOME/.config" ] && cp -Rf "$HOME/.config" "$backup_dir"
+cp -Rf Configs/Home/. "$HOME/"
 sudo cp -Rf Configs/System/. /
 sudo cp -Rf Configs/Home/. /root/
+
+# Fix SDDM XeroDark background path (points to missing /usr/share/LayanWall/XeroLayanWallpaper.png)
+if [ -f /usr/share/sddm/themes/XeroDark/theme.conf ]; then
+  sudo sed -i 's|^background=.*|background=/usr/share/sddm/themes/XeroDark/bg.png|' \
+    /usr/share/sddm/themes/XeroDark/theme.conf
+fi
 
 if [ "$DISTRO" = "fedora" ]; then
   header "Adapting Configs For Fedora"
   adapt_configs_for_fedora "$HOME"
-  sudo bash -c "$(declare -f adapt_configs_for_fedora strip_arch_plasmoids adapt_fastfetch_for_fedora); adapt_configs_for_fedora /root"
+  sudo bash -c "$(declare -f adapt_configs_for_fedora strip_arch_plasmoids adapt_fastfetch_for_fedora clean_plasma_applets_and_kwin); adapt_configs_for_fedora /root"
 elif [ "$DISTRO" = "debian" ]; then
-  header "Adapting Configs For Debian"
+  header "Adapting Configs For Debian 13"
   adapt_configs_for_debian "$HOME"
-  sudo bash -c "$(declare -f adapt_configs_for_debian strip_arch_plasmoids); adapt_configs_for_debian /root"
+  sudo bash -c "$(declare -f adapt_configs_for_debian strip_arch_plasmoids clean_plasma_applets_and_kwin); adapt_configs_for_debian /root"
 fi
 
 header "Setting up Fastfetch"
-read -p "Enable fastfetch on terminal launch? (y/n): " response
+read -r -p "Enable fastfetch on terminal launch? (y/n): " response
 if [[ $response =~ ^[Yy]$ ]]; then
   shell_rc="$HOME/.${SHELL##*/}rc"
+  touch "$shell_rc"
   if ! grep -Fxq 'fastfetch' "$shell_rc"; then
     echo -e "\nfastfetch" >> "$shell_rc"
     echo "fastfetch added to $shell_rc"
@@ -444,18 +510,20 @@ else
   echo "Skipped fastfetch setup."
 fi
 
-header "Injecting Oh-My-Posh into Bash"
+header "Injecting Oh-My-Posh into Shell"
 bashrc_file="$HOME/.bashrc"
+touch "$bashrc_file"
 grep -qxF '# Oh-My-Posh Config' "$bashrc_file" || echo -e '\n# Oh-My-Posh Config' >> "$bashrc_file"
 grep -qxF 'eval "$(oh-my-posh init bash --config $HOME/.config/ohmyposh/xero.omp.json)"' "$bashrc_file" || \
   echo 'eval "$(oh-my-posh init bash --config $HOME/.config/ohmyposh/xero.omp.json)"' >> "$bashrc_file"
 echo "Oh-My-Posh injection complete."
 
-# Set or append a KEY=VALUE option in /etc/default/grub.
 set_grub_option() {
   local key="$1" val="$2"
   if grep -q "^${key}=" /etc/default/grub; then
-    sudo sed -i "s/^${key}=.*/${key}=${val}/" /etc/default/grub
+    sudo sed -i "s|^${key}=.*|${key}=${val}|" /etc/default/grub
+  elif grep -q "^#${key}=" /etc/default/grub; then
+    sudo sed -i "s|^#${key}=.*|${key}=${val}|" /etc/default/grub
   else
     echo "${key}=${val}" | sudo tee -a /etc/default/grub >/dev/null
   fi
@@ -463,24 +531,23 @@ set_grub_option() {
 
 header "Installing GRUB Theme"
 if [ -d "/boot/grub" ] || [ -d "/boot/grub2" ]; then
-  # Apply /etc/default/grub tweaks BEFORE Grub.sh regenerates grub.cfg.
   set_grub_option GRUB_GFXMODE 1920x1080x32
-  if [ "$DISTRO" = "fedora" ]; then
+  if [ "$DISTRO" = "fedora" ] || [ "$DISTRO" = "debian" ]; then
     set_grub_option GRUB_TIMEOUT 5
     set_grub_option GRUB_TIMEOUT_STYLE menu
   fi
-  sudo ./Grub.sh
+  sudo bash ./Grub.sh
 else
   echo "GRUB not detected, skipping theme."
 fi
 
 header "Installing Layan KDE Theme"
-rm -rf Layan-kde
-if git clone --depth=1 https://github.com/vinceliuice/Layan-kde.git; then
-  ( cd Layan-kde && bash install.sh ) || echo "Warning: Layan-kde install failed."
-  rm -rf Layan-kde
+layan_dir=$(mktemp -d)
+if git clone --depth=1 https://github.com/vinceliuice/Layan-kde.git "$layan_dir/Layan-kde"; then
+  ( cd "$layan_dir/Layan-kde" && bash install.sh ) || echo "Warning: Layan-kde install failed."
 else
-  echo "Failed to install Layan-kde"
+  echo "Warning: Failed to clone Layan-kde"
 fi
+rm -rf "$layan_dir"
 
 center_box "All Done" "Setup Complete!" "Please reboot to apply settings."
