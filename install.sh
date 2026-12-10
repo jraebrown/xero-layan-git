@@ -61,6 +61,11 @@ fi
 
 detect_distro
 
+if ! command -v sudo >/dev/null 2>&1; then
+  echo -e "${RED}sudo is required. On Debian, run 'su -c \"apt install sudo\"' and add your user to the sudo group first.${RESET}"
+  exit 1
+fi
+
 #############################################
 # Arch Linux package setup
 #############################################
@@ -235,15 +240,38 @@ install_fedora_packages() {
   install_dnfseek
 }
 
+#############################################
+# Debian 13 package setup
+#############################################
+
+# adw-gtk3 is not in Debian's repos, so build it from source (needs meson, sassc, ninja).
+install_adw_gtk3_from_source() {
+  header "Installing adw-gtk3 Theme"
+  if [ -d "$HOME/.local/share/themes/adw-gtk3" ] || [ -d /usr/share/themes/adw-gtk3 ]; then
+    echo "adw-gtk3 already present."
+    return
+  fi
+  local work_dir
+  work_dir=$(mktemp -d)
+  if git clone --depth=1 https://github.com/lassekongo83/adw-gtk3.git "$work_dir/adw-gtk3"; then
+    ( cd "$work_dir/adw-gtk3" && meson setup build --prefix="$HOME/.local" && ninja -C build install ) \
+      || echo "Warning: adw-gtk3 build failed, skipping."
+  else
+    echo "Warning: failed to clone adw-gtk3, skipping."
+  fi
+  rm -rf "$work_dir"
+}
+
 install_debian_packages() {
   header "Installing Debian 13 Packages"
   sudo apt-get update
-  sudo apt-get install -y --no-install-recommends \
+  sudo apt-get install -y \
     git curl unzip fzf jq xmlstarlet imagemagick fastfetch btop cava python3 \
-    python3-websockets qt-style-kvantum kdeconnect qt6-websockets-dev \
-    fonts-firacode fonts-noto-color-emoji fontconfig \
-    cmake extra-cmake-modules g++ libplasma-dev
+    python3-websockets qt-style-kvantum qt-style-kvantum-themes kdeconnect \
+    qt6-websockets-dev fonts-firacode fonts-noto-color-emoji fontconfig \
+    cmake extra-cmake-modules g++ libplasma-dev meson sassc ninja-build
 
+  install_adw_gtk3_from_source
   install_kurve_cava_plugin
   install_nerd_fonts
   install_oh_my_posh
@@ -335,6 +363,9 @@ adapt_configs_for_debian() {
   local applet_config="$home/.config/plasma-org.kde.plasma.desktop-appletsrc"
   [ ! -f "$applet_config" ] || \
     sed -i 's/distributor-logo-archlinux/start-here-kde/g' "$applet_config"
+  local konsole_profile="$home/.local/share/konsole/XeroLinux.profile"
+  [ ! -f "$konsole_profile" ] || \
+    sed -i 's/^TerminalColumns=105$/TerminalColumns=120/' "$konsole_profile"
 }
 
 adapt_configs_for_fedora() {

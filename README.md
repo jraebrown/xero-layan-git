@@ -6,19 +6,22 @@ I would like to clarify one very important aspect of ricing. We use custom theme
 
 ### Supported Distros
 
-The installer auto-detects and supports **Arch Linux**, **Fedora KDE**, and **Debian 13 with KDE Plasma**.
+The installer auto-detects your distribution and works on **Arch Linux**, **Fedora KDE** and **Debian 13 (trixie) KDE**.
 
 ### Fedora Notes
 
 Before running the installer on Fedora KDE, make sure the **RPM Fusion** repositories (both **free** and **nonfree**) are enabled. Some packages and codecs depend on them. See the [RPM Fusion setup guide](https://rpmfusion.org/Configuration).
 
-### Debian Notes
+### Debian 13 Notes
 
-Debian support targets **Debian 13 (Trixie) with KDE Plasma**. The installer uses Debian's configured APT repositories and installs the required packages automatically.
+- Start from a Debian 13 install with KDE Plasma and `sudo` set up for your user.
+- `adw-gtk3` is not in Debian's repos, so the installer builds it from source (installs `meson`, `sassc` and `ninja-build`).
+- Debian 13 ships an older Plasma than Arch or the newest Fedora, so a few widgets may not look or behave the same.
+- Arch-only extras such as `kwin-zones`, Apdatifier and Pacseek are skipped.
 
 ### Installation
 
-To apply this rice on **Arch Linux**, **Fedora KDE**, or **Debian 13 KDE** (the installer auto-detects the distribution), follow this:
+To apply this rice on **Arch Linux**, **Fedora** or **Debian 13** (script will auto-detect), follow this :
 
 ```bash
 git clone https://github.com/xerolinux/xero-layan-git
