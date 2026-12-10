@@ -4,9 +4,11 @@
 
 ROOT_UID=0
 
-# Fedora/openSUSE keep grub2 assets under /boot/grub2; Arch uses /usr/share/grub/themes.
+# Fedora/openSUSE keep grub2 assets under /boot/grub2; Debian uses /boot/grub.
 if command -v dnf > /dev/null 2>&1 || command -v zypper > /dev/null 2>&1; then
   THEME_DIR="/boot/grub2/themes"
+elif grep -q '^ID=debian$' /etc/os-release; then
+  THEME_DIR="/boot/grub/themes"
 else
   THEME_DIR="/usr/share/grub/themes"
 fi

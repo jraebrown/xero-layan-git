@@ -39,8 +39,11 @@ detect_distro() {
   elif command -v dnf >/dev/null 2>&1 && \
        { grep -q '^ID=fedora$' /etc/os-release || grep -q '^ID_LIKE=.*fedora' /etc/os-release; }; then
     DISTRO="fedora"
+  elif grep -q '^ID=debian$' /etc/os-release && \
+       grep -Eq '^VERSION_ID="?13"?$' /etc/os-release; then
+    DISTRO="debian"
   else
-    echo -e "${RED}Unsupported distro: need pacman (Arch) or dnf (Fedora).${RESET}"
+    echo -e "${RED}Unsupported distro: need Arch, Fedora, or Debian 13 KDE.${RESET}"
     exit 1
   fi
   echo "Detected package manager for: $DISTRO"
@@ -232,6 +235,20 @@ install_fedora_packages() {
   install_dnfseek
 }
 
+install_debian_packages() {
+  header "Installing Debian 13 Packages"
+  sudo apt-get update
+  sudo apt-get install -y --no-install-recommends \
+    git curl unzip fzf jq xmlstarlet imagemagick fastfetch btop cava python3 \
+    python3-websockets qt-style-kvantum kdeconnect qt6-websockets-dev \
+    fonts-firacode fonts-noto-color-emoji fontconfig \
+    cmake extra-cmake-modules g++ libplasma-dev
+
+  install_kurve_cava_plugin
+  install_nerd_fonts
+  install_oh_my_posh
+}
+
 #############################################
 # Shared steps
 #############################################
@@ -303,6 +320,23 @@ with open(path, "w", encoding="utf-8") as file:
 PY
 }
 
+adapt_configs_for_debian() {
+  local home="$1"
+  strip_arch_plasmoids "$home"
+  local fastfetch_config="$home/.config/fastfetch/config.jsonc"
+  if [ -f "$fastfetch_config" ]; then
+    sed -i \
+      -e 's#"source": "~/.config/fastfetch/ArchP.png",#"source": "debian",#' \
+      -e 's#"type": "kitty",#"type": "builtin",#' \
+      -e 's#"width": 30,#"width": 13,#' \
+      -e 's#"top": 8,#"top": 6,#' \
+      "$fastfetch_config"
+  fi
+  local applet_config="$home/.config/plasma-org.kde.plasma.desktop-appletsrc"
+  [ ! -f "$applet_config" ] || \
+    sed -i 's/distributor-logo-archlinux/start-here-kde/g' "$applet_config"
+}
+
 adapt_configs_for_fedora() {
   local home="$1"
   strip_arch_plasmoids "$home"
@@ -320,8 +354,10 @@ adapt_configs_for_fedora() {
 #############################################
 if [ "$DISTRO" = "arch" ]; then
   install_arch_packages
-else
+elif [ "$DISTRO" = "fedora" ]; then
   install_fedora_packages
+else
+  install_debian_packages
 fi
 
 install_tela_icons
@@ -339,6 +375,10 @@ if [ "$DISTRO" = "fedora" ]; then
   header "Adapting Configs For Fedora"
   adapt_configs_for_fedora "$HOME"
   sudo bash -c "$(declare -f adapt_configs_for_fedora strip_arch_plasmoids adapt_fastfetch_for_fedora); adapt_configs_for_fedora /root"
+elif [ "$DISTRO" = "debian" ]; then
+  header "Adapting Configs For Debian"
+  adapt_configs_for_debian "$HOME"
+  sudo bash -c "$(declare -f adapt_configs_for_debian strip_arch_plasmoids); adapt_configs_for_debian /root"
 fi
 
 header "Setting up Fastfetch"
