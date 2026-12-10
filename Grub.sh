@@ -4,9 +4,11 @@
 
 ROOT_UID=0
 
-# Fedora/openSUSE keep grub2 assets under /boot/grub2; Arch uses /usr/share/grub/themes.
+# Fedora/openSUSE keep grub2 assets under /boot/grub2; Debian uses /boot/grub.
 if command -v dnf > /dev/null 2>&1 || command -v zypper > /dev/null 2>&1; then
   THEME_DIR="/boot/grub2/themes"
+elif grep -q '^ID=debian$' /etc/os-release; then
+  THEME_DIR="/boot/grub/themes"
 else
   THEME_DIR="/usr/share/grub/themes"
 fi
@@ -66,13 +68,14 @@ if [ "$UID" -eq "$ROOT_UID" ]; then
   sed -i '/^GRUB_THEME=/d' /etc/default/grub
   echo "GRUB_THEME=\"${THEME_DIR}/${THEME_NAME}/theme.txt\"" >> /etc/default/grub
 
-  # Fedora hides the boot menu by default - make it visible so the theme shows
-  if command -v dnf > /dev/null 2>&1; then
-    prompt -i "\nConfiguring Fedora GRUB timeout (5s, menu visible)..."
-    set_grub_opt GRUB_TIMEOUT 5
-    set_grub_opt GRUB_TIMEOUT_STYLE menu
-    set_grub_opt GRUB_GFXMODE 1920x1080x32
-  fi
+# Around line 63 of Grub.sh, replace the Fedora-only block with:
+if command -v dnf > /dev/null 2>&1 || grep -q '^ID=debian$' /etc/os-release; then
+  prompt -i "\nConfiguring GRUB menu visibility (5s, 1920x1080x32)..."
+  sed -i 's/^GRUB_TERMINAL=console/#GRUB_TERMINAL=console/' /etc/default/grub
+  set_grub_opt GRUB_TIMEOUT 5
+  set_grub_opt GRUB_TIMEOUT_STYLE menu
+  set_grub_opt GRUB_GFXMODE 1920x1080x32
+fi
 
   prompt -i "\nUpdating grub config..."
   if has_command update-grub; then
